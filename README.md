@@ -34,7 +34,7 @@ All changes, also from older versions, are in the [changelog](CHANGELOG.md).
 - **Sensitivity and trigger deadzone:** the same ranges as the Odin menu, for each stick and for L2/R2.
 - **Live view:** see where the sticks and triggers are, exactly as games get them.
 
-### Curves (with Curve mode, only on the Odin 3)
+### Curves (with Curve mode, on Odin 3 and AYN Thor)
 
 - **Response curves:** Linear, Precision, Fast, S-Curve and Shooter, or draw your own with 3 to 5 points.
 - **Outer deadzone:** full output before the stick reaches the end.
@@ -90,8 +90,8 @@ All changes, also from older versions, are in the [changelog](CHANGELOG.md).
 ## Good to know
 
 - Works only on the AYN Odin 3, Odin 3 Portal and AYN Thor. On any other device StickLab sends nothing to the device.
-- On the AYN Thor (tested on firmware 1.0.0.377, QCS8550/kalama), Curve mode stays off, the Buttons tab is hidden because there are no M1/M2 back buttons, and stick deadzone starts at 5 % because the Thor firmware enforces a 5 % minimum (Auto-Set stays off). The AYN Thor Lite (Snapdragon 865) is not tested yet and remains unsupported.
-- Curve mode only runs on the Odin 3 with firmware versions it has been tested on, so far 1.0.0.187. It stays off on the Portal, the Thor and other firmware. Everything else does not depend on it.
+- On the AYN Thor (tested on firmware 1.0.0.377, QCS8550/kalama), the Buttons tab is hidden because there are no M1/M2 back buttons, and stick deadzone starts at 5 % because the Thor firmware enforces a 5 % minimum (Auto-Set stays off). The AYN Thor Lite (Snapdragon 865) is not tested yet and remains unsupported.
+- Curve mode only runs on devices and firmware versions it has been tested on: Odin 3 (`1.0.0.187`) and AYN Thor (`1.0.0.377`). It stays off on the Portal and other firmware. Everything else does not depend on it.
 - The "Joystick light" tile in Quick Settings is the main switch for the stick LEDs. StickLab turns it on when you choose a light. Turn it off and the sticks go dark, turn it on and your light comes back. "Restore everything" leaves the tile as it is.
 - After a restart of your Odin, open StickLab once to start light effects and reactions again.
 - The LEDs one by one and the reactions work on the Odin 3 (firmware 1.0.0.187), the Odin 3 Portal and the AYN Thor. On other firmware, colors and effects use one color per stick. Reactions pause while Ambilight is running.

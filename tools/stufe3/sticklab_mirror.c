@@ -71,7 +71,11 @@
 #include <time.h>
 #include <unistd.h>
 
-#define SRC_PATH         "/dev/input/event8"
+static const char *const SRC_PATHS[] = {
+    "/dev/input/event8",  /* AYN Odin 3 */
+    "/dev/input/event9",  /* AYN Thor */
+};
+static const char *src_path = NULL;
 #define UINPUT_PATH      "/dev/uinput"
 #define VIRT_NAME        "StickLab Controller"  /* steht auf der Schwarzen Liste */
 #define LIMIT_MS         20000                /* Not-Aus 1 */
@@ -127,10 +131,10 @@ static long long now_us(void) {
 }
 
 static void cleanup(void) {
-    /* Zuerst event8 freigeben (Controller sofort wieder normal), dann das virtuelle Geraet weg */
+    /* Zuerst Quelle freigeben (Controller sofort wieder normal), dann das virtuelle Geraet weg */
     if (grabbed) {
         if (ioctl(sfd, EVIOCGRAB, 0) < 0) perror("EVIOCGRAB 0");
-        else printf("event8 freigegeben\n");
+        else printf("%s freigegeben\n", src_path ? src_path : "Quelle");
         grabbed = 0;
     }
     if (ufd >= 0) {
@@ -145,31 +149,56 @@ static void cleanup(void) {
     if (sfd >= 0) { close(sfd); sfd = -1; }
 }
 
-/* R2: nur der eingebaute Controller, sonst nichts anfassen */
-static int check_source(void) {
+/* R2: nur der eingebaute Controller auf einem bewiesenen Knoten, sonst nichts anfassen */
+static int check_source(int fd, const char *path) {
     struct input_id id;
     char name[256];
     memset(name, 0, sizeof(name));
-    if (ioctl(sfd, EVIOCGID, &id) < 0) { perror("EVIOCGID"); return -1; }
-    if (ioctl(sfd, EVIOCGNAME(sizeof(name) - 1), name) < 0) { perror("EVIOCGNAME"); return -1; }
-    printf("event8: name=\"%s\" bus=0x%04x vendor=0x%04x product=0x%04x version=0x%04x\n",
-           name, id.bustype, id.vendor, id.product, id.version);
+    if (ioctl(fd, EVIOCGID, &id) < 0) { perror("EVIOCGID"); return -1; }
+    if (ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name) < 0) { perror("EVIOCGNAME"); return -1; }
+    printf("%s: name=\"%s\" bus=0x%04x vendor=0x%04x product=0x%04x version=0x%04x\n",
+           path, name, id.bustype, id.vendor, id.product, id.version);
     int ok = id.bustype == BUS_USB && id.vendor == 0x2020 &&
              ((id.product == 0x0112 && strcmp(name, "Xbox Wireless Controller") == 0) ||
               (id.product == 0x0111 && strcmp(name, "Odin Controller") == 0));
-    if (!ok) { printf("FALSCHES GERAET -> Abbruch, nichts angefasst\n"); return -1; }
-    src_id = id;
+    if (!ok) { printf("%s: nicht der eingebaute Controller -> ueberspringen\n", path); return -1; }
 
-    if (ioctl(sfd, EVIOCGBIT(0, sizeof(evbits)), evbits) < 0 ||
-        ioctl(sfd, EVIOCGBIT(EV_KEY, sizeof(keybits)), keybits) < 0 ||
-        ioctl(sfd, EVIOCGBIT(EV_ABS, sizeof(absbits)), absbits) < 0) {
+    unsigned long tmp_ev[NLONGS(EV_MAX + 1)];
+    unsigned long tmp_key[NLONGS(KEY_MAX + 1)];
+    unsigned long tmp_abs[NLONGS(ABS_MAX + 1)];
+    if (ioctl(fd, EVIOCGBIT(0, sizeof(tmp_ev)), tmp_ev) < 0 ||
+        ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(tmp_key)), tmp_key) < 0 ||
+        ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(tmp_abs)), tmp_abs) < 0) {
         perror("EVIOCGBIT"); return -1;
     }
-    if (!TEST_BIT(EV_ABS, evbits) || !TEST_BIT(ABS_X, absbits) || !TEST_BIT(ABS_RZ, absbits)) {
-        printf("event8 hat keine Stick-Achsen -> Abbruch\n");
+    if (!TEST_BIT(EV_ABS, tmp_ev) || !TEST_BIT(ABS_X, tmp_abs) || !TEST_BIT(ABS_RZ, tmp_abs)) {
+        printf("%s hat keine Stick-Achsen -> ueberspringen\n", path);
         return -1;
     }
+    src_id = id;
+    memcpy(evbits, tmp_ev, sizeof(evbits));
+    memcpy(keybits, tmp_key, sizeof(keybits));
+    memcpy(absbits, tmp_abs, sizeof(absbits));
     return 0;
+}
+
+static int find_and_open_source(void) {
+    for (size_t i = 0; i < sizeof(SRC_PATHS) / sizeof(SRC_PATHS[0]); i++) {
+        const char *path = SRC_PATHS[i];
+        int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0) {
+            perror(path);
+            continue;
+        }
+        if (check_source(fd, path) == 0) {
+            sfd = fd;
+            src_path = path;
+            return 0;
+        }
+        close(fd);
+    }
+    printf("KEIN PASSENDER CONTROLLER auf erlaubten Knoten -> Abbruch, nichts angefasst\n");
+    return -1;
 }
 
 static void print_caps(void) {
@@ -629,9 +658,7 @@ int main(int argc, char **argv) {
     sigaction(SIGHUP, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
 
-    sfd = open(SRC_PATH, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-    if (sfd < 0) { perror("open " SRC_PATH); return 3; }
-    if (check_source() < 0) { cleanup(); return 3; }
+    if (find_and_open_source() < 0) { cleanup(); return 3; }
     print_caps();
     if (!mirror) {
         cleanup();
@@ -653,11 +680,11 @@ int main(int argc, char **argv) {
         /* Erst abgreifen, dann auf das Loeschen der Datei warten, erst dann anlegen */
         if (grab_source() < 0) { reason = "Abgreifen gescheitert"; goto out; }
         long long t0 = now_us();
-        printf("event8 abgegriffen, warte auf Loeschen von " SRC_PATH " (hoechstens %d s)\n",
-               HIDE_WAIT_MS / 1000);
+        printf("%s abgegriffen, warte auf Loeschen von %s (hoechstens %d s)\n",
+               src_path, src_path, HIDE_WAIT_MS / 1000);
         int gone = 0;
         while (!stop_flag && now_us() - t0 < HIDE_WAIT_MS * 1000LL) {
-            if (access(SRC_PATH, F_OK) != 0 && errno == ENOENT) { gone = 1; break; }
+            if (access(src_path, F_OK) != 0 && errno == ENOENT) { gone = 1; break; }
             usleep(100 * 1000);
         }
         if (stop_flag) { reason = "Signal beim Warten"; rc = 0; goto out; }
@@ -671,10 +698,10 @@ int main(int argc, char **argv) {
         if (wait_ms(SETTLE_MS)) { reason = "Signal vor dem Abgreifen"; rc = 0; goto out; }
         if (grab_source() < 0) { reason = "Abgreifen gescheitert"; goto out; }
     }
-    if (has_limit) printf("event8 abgegriffen, gebe 1:1 weiter (hoechstens %lld s)\n", limit_ms / 1000);
-    else if (curve_mode) printf("event8 abgegriffen, gebe weiter: Sticks %s, Rest 1:1 (ohne Zeitlimit, bis Stopp oder Waechter)\n",
-                                curve_on ? "mit Kurve" : "1:1");
-    else printf("event8 abgegriffen, gebe 1:1 weiter (ohne Zeitlimit, bis Stopp oder Waechter)\n");
+    if (has_limit) printf("%s abgegriffen, gebe 1:1 weiter (hoechstens %lld s)\n", src_path, limit_ms / 1000);
+    else if (curve_mode) printf("%s abgegriffen, gebe weiter: Sticks %s, Rest 1:1 (ohne Zeitlimit, bis Stopp oder Waechter)\n",
+                                src_path, curve_on ? "mit Kurve" : "1:1");
+    else printf("%s abgegriffen, gebe 1:1 weiter (ohne Zeitlimit, bis Stopp oder Waechter)\n", src_path);
 
     /* Alte Ereignisse aus der Zeit vor dem Abgreifen verwerfen (Android hat sie schon) */
     struct input_event ev[64];
@@ -716,19 +743,19 @@ int main(int argc, char **argv) {
             if (errno == EINTR) continue;
             perror("poll"); reason = "poll-Fehler"; break;
         }
-        if (p.revents & (POLLERR | POLLHUP | POLLNVAL)) { reason = "event8 verschwunden (Layout-Wechsel?)"; break; }
+        if (p.revents & (POLLERR | POLLHUP | POLLNVAL)) { reason = "Quelle verschwunden (Layout-Wechsel?)"; break; }
         if (r == 0 || !(p.revents & POLLIN)) continue;
 
         ssize_t n = read(sfd, ev, sizeof(ev));
         if (n < 0) {
             if (errno == EAGAIN || errno == EINTR) continue;
-            if (errno == ENODEV) { reason = "event8 verschwunden (Layout-Wechsel?)"; break; }
-            perror("read event8"); reason = "Lesefehler"; break;
+            if (errno == ENODEV) { reason = "Quelle verschwunden (Layout-Wechsel?)"; break; }
+            perror("read quelle"); reason = "Lesefehler"; break;
         }
         int cnt = (int)(n / (ssize_t)sizeof(struct input_event));
         total_read += cnt;
         win_read += cnt;
-        if (win_read > MAX_EVENTS_PER_S) { reason = "R9: zu viele Ereignisse auf event8 (Rueckfluss?)"; break; }
+        if (win_read > MAX_EVENTS_PER_S) { reason = "R9: zu viele Ereignisse auf Quelle (Rueckfluss?)"; break; }
 
         int failed = 0;
         for (int i = 0; i < cnt; i++) {
@@ -779,8 +806,8 @@ out:
     printf("gelesen=%lld geschrieben=%lld uebersprungen=%lld SYN_DROPPED=%lld\n",
            total_read, total_written, skipped, dropped);
     if (lat_n > 0)
-        printf("Verzoegerung event8 -> uinput (je SYN_REPORT, n=%lld): min %lld us, mittel %lld us, max %lld us\n",
-               lat_n, lat_min, lat_sum / lat_n, lat_max);
+        printf("Verzoegerung %s -> uinput (je SYN_REPORT, n=%lld): min %lld us, mittel %lld us, max %lld us\n",
+               src_path ? src_path : "quelle", lat_n, lat_min, lat_sum / lat_n, lat_max);
     if (curve_mode)
         printf("Kurve: umgerechnete Punkte=%lld geaenderte Werte=%lld groesste Abweichung im Kreis=%d "
                "auf den Kreis gekuerzt=%lld (am Ende %s)\n",

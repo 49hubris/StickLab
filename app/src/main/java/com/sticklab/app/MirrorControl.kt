@@ -58,40 +58,44 @@ internal object MirrorControl {
 
     // Läuft als root im Hintergrund (ca. 3 s bis zum Löschen, dann bis das Programm endet – ohne Zeitlimit, Z-1).
     // Reihenfolge wie 4.5b/4.5d, nur dass s5.sh das Programm selbst startet und auf "abgegriffen" wartet:
-    // Doppelstart? → event8 prüfen → Prüfsumme → Programm starten → "abgegriffen"? → event8 löschen →
-    // warten, bis das Programm endet → event8 genau wie vorher wieder anlegen (13:72, root:input, 0666).
+    // Doppelstart? → event<n> prüfen → Prüfsumme → Programm starten → "abgegriffen"? → event<n> löschen →
+    // warten, bis das Programm endet → event<n> genau wie vorher wieder anlegen (13:<minor>, root:input, 0666).
     // Nach einem harten Stopp (KILL) fehlt die Zeile "Ende:" und damit die R20-Pause des Programms →
     // s5.sh wartet dann selbst KILL_PAUSE_S, damit Android nie zwei Geräte mit derselben Kennung offen hat
-    private fun script(programPath: String) = listOf(
-        "S=/sys/class/input/event8; N=/dev/input/event8",
-        "P=$programPath; L=/data/local/tmp/sticklab_5_mirror.txt",
-        "pruef() { [ \"\$(cat \$S/device/name)\" = \"Xbox Wireless Controller\" ] && " +
-            "[ \"\$(cat \$S/device/id/vendor)\" = 2020 ] && " +
-            "[ \"\$(cat \$S/device/id/product)\" = 0112 ] && " +
-            "[ \"\$(cat \$S/dev)\" = 13:72 ]; }",
-        "stand() { echo \"\$1 \$(date +%T.%N) \$(ls -lZ \$N 2>&1)\"; }",
-        "if pidof $PROGRAM_NAME > /dev/null; then stand ABBRUCH_laeuft_schon_nichts_gestartet; exit 1; fi",
-        "if ! pruef || [ ! -c \$N ]; then stand ABBRUCH_event8_nichts_gestartet; exit 1; fi",
-        "set -- \$(sha256sum \$P 2>&1)",
-        "if [ \"\$1\" != $PROGRAM_SHA256 ]; then echo \"ABBRUCH_pruefsumme \$1\"; exit 1; fi",
-        "stand vorher",
-        "\$P curve < /dev/null > \$L 2>&1 &",
-        "i=0; while [ \$i -lt 15 ] && ! grep -q 'abgegriffen, warte' \$L; do sleep 0.2; i=\$((i+1)); done",
-        // Nur löschen, wenn das Programm event8 sicher hat UND noch läuft (z. B. nicht schon per Stopp beendet)
-        "if ! grep -q 'abgegriffen, warte' \$L || ! pidof $PROGRAM_NAME > /dev/null; then " +
-            "echo \"ABBRUCH_nicht_abgegriffen \$(date +%T.%N)\"; " +
-            "pkill -x $PROGRAM_NAME; wait; stand ende_nichts_geloescht; exit 1; fi",
-        "rm \$N; echo \"rm rc=\$? \$(date +%T.%N)\"",
-        "wait; echo \"mirror_ende \$(date +%T.%N)\"",
-        "i=0; while [ \$i -lt 100 ] && pidof $PROGRAM_NAME > /dev/null; do sleep 0.2; i=\$((i+1)); done",
-        "if ! grep -q '^Ende:' \$L; then sleep $KILL_PAUSE_S; echo \"hart_beendet_pause \$(date +%T.%N)\"; fi",
-        "if [ -e \$N ]; then stand schon_wieder_da",
-        "elif pruef; then mknod -Z u:object_r:input_device:s0 -m 0666 \$N c 13 72; " +
-            "echo \"mknod rc=\$?\"; chown root:input \$N; chmod 0666 \$N; stand neu_angelegt",
-        "else stand sys_geaendert_nichts_angelegt; fi",
-        "if [ ! -c \$N ] && [ -e \$S/uevent ]; then echo add > \$S/uevent; sleep 1; stand nach_uevent; fi",
-        "stand ende",
-    ).joinToString("\n", postfix = "\n")
+    private fun script(programPath: String, eventNumber: Int, devMinor: Int): String {
+        val eventName = "event$eventNumber"
+        return listOf(
+            "S=/sys/class/input/$eventName; N=/dev/input/$eventName",
+            "P=$programPath; L=/data/local/tmp/sticklab_5_mirror.txt",
+            "pruef() { n=\$(cat \$S/device/name 2>/dev/null); p=\$(cat \$S/device/id/product 2>/dev/null); " +
+                "[ \"\$(cat \$S/device/id/vendor 2>/dev/null)\" = 2020 ] && " +
+                "[ \"\$(cat \$S/dev 2>/dev/null)\" = 13:$devMinor ] && " +
+                "{ [ \"\$n\" = \"Xbox Wireless Controller\" -a \"\$p\" = 0112 ] || " +
+                "[ \"\$n\" = \"Odin Controller\" -a \"\$p\" = 0111 ]; }; }",
+            "stand() { echo \"\$1 \$(date +%T.%N) \$(ls -lZ \$N 2>&1)\"; }",
+            "if pidof $PROGRAM_NAME > /dev/null; then stand ABBRUCH_laeuft_schon_nichts_gestartet; exit 1; fi",
+            "if ! pruef || [ ! -c \$N ]; then stand ABBRUCH_${eventName}_nichts_gestartet; exit 1; fi",
+            "set -- \$(sha256sum \$P 2>&1)",
+            "if [ \"\$1\" != $PROGRAM_SHA256 ]; then echo \"ABBRUCH_pruefsumme \$1\"; exit 1; fi",
+            "stand vorher",
+            "\$P curve < /dev/null > \$L 2>&1 &",
+            "i=0; while [ \$i -lt 15 ] && ! grep -q 'abgegriffen, warte' \$L; do sleep 0.2; i=\$((i+1)); done",
+            // Nur löschen, wenn das Programm die Quelle sicher hat UND noch läuft (z. B. nicht schon per Stopp beendet)
+            "if ! grep -q 'abgegriffen, warte' \$L || ! pidof $PROGRAM_NAME > /dev/null; then " +
+                "echo \"ABBRUCH_nicht_abgegriffen \$(date +%T.%N)\"; " +
+                "pkill -x $PROGRAM_NAME; wait; stand ende_nichts_geloescht; exit 1; fi",
+            "rm \$N; echo \"rm rc=\$? \$(date +%T.%N)\"",
+            "wait; echo \"mirror_ende \$(date +%T.%N)\"",
+            "i=0; while [ \$i -lt 100 ] && pidof $PROGRAM_NAME > /dev/null; do sleep 0.2; i=\$((i+1)); done",
+            "if ! grep -q '^Ende:' \$L; then sleep $KILL_PAUSE_S; echo \"hart_beendet_pause \$(date +%T.%N)\"; fi",
+            "if [ -e \$N ]; then stand schon_wieder_da",
+            "elif pruef; then mknod -Z u:object_r:input_device:s0 -m 0666 \$N c 13 $devMinor; " +
+                "echo \"mknod rc=\$?\"; chown root:input \$N; chmod 0666 \$N; stand neu_angelegt",
+            "else stand sys_geaendert_nichts_angelegt; fi",
+            "if [ ! -c \$N ] && [ -e \$S/uevent ]; then echo add > \$S/uevent; sleep 1; stand nach_uevent; fi",
+            "stand ende",
+        ).joinToString("\n", postfix = "\n")
+    }
 
     // Harmloser root-Test (E-E4): wer bin ich, wie sieht die Datei aus, Prüfsumme, Programm ohne Modus
     // (argc != 2 → "Aufruf: …", Code 2, öffnet weder event8 noch /dev/uinput). timeout als Sicherheitsnetz
@@ -155,11 +159,17 @@ internal object MirrorControl {
             }
             return send(caseName, PROBE_COMMAND)
         }
+        val model = DeviceCheck.currentModelInfo
+        val eventNumber = model?.inputEventNumber
+        val devMinor = model?.inputDevMinor
+        if (eventNumber == null || devMinor == null) {
+            return report("Controller-Knoten für dieses Gerät nicht bekannt, es wird nichts geschickt")
+        }
         val now = SystemClock.elapsedRealtime()
         if (caseName == START && now - lastStartMs < START_GAP_MS) {
             return report("Start vor ${(now - lastStartMs) / 1000} s schon geschickt, Doppelstart gesperrt, es wird nichts geschickt")
         }
-        if (!writeScript(SCRIPT_PATH, script(programPath))) return report("Skript nicht geschrieben, es wird nichts geschickt")
+        if (!writeScript(SCRIPT_PATH, script(programPath, eventNumber, devMinor))) return report("Skript nicht geschrieben, es wird nichts geschickt")
         if (caseName == CHECK) {
             return report("Trockenprobe ok: Prüfsumme stimmt ($programPath), $SCRIPT_NAME geschrieben, Befehl ${START_COMMAND.length} Zeichen, nichts geschickt")
         }

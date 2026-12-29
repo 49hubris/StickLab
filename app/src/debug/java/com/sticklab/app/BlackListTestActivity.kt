@@ -24,6 +24,8 @@ class BlackListTestActivity : AppCompatActivity() {
     private var bound = false
     private var done = false
     private var caseName: String? = null
+    private var getBlackListCode: Int = -1
+    private var setBlackListCode: Int = -1
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, service: IBinder) {
@@ -55,7 +57,18 @@ class BlackListTestActivity : AppCompatActivity() {
             log("Unbekannter Testfall: $caseName")
             return
         }
-        log("Testfall ${caseName ?: "nur lesen"}")
+        // Aufrufnummern aus OdinModel (Odin 3: 37/38, AYN Thor: 35/36 – nie 37/38 am Thor, dort liegt der Lüfter!)
+        val model = DeviceCheck.currentModelInfo
+        val getCode = model?.blackListGetCode
+        val setCode = model?.blackListSetCode
+        if (getCode == null || setCode == null) {
+            show("Schwarze Liste für dieses Gerät nicht definiert, es wird nichts geändert")
+            log("Schwarze Liste für dieses Gerät (${DeviceCheck.currentModel}) nicht definiert")
+            return
+        }
+        getBlackListCode = getCode
+        setBlackListCode = setCode
+        log("Testfall ${caseName ?: "nur lesen"} (Nummern $getBlackListCode/$setBlackListCode)")
 
         // Flags 0: nur an den schon laufenden Dienst anhängen, ihn nicht selbst starten
         bound = try {
@@ -98,7 +111,7 @@ class BlackListTestActivity : AppCompatActivity() {
         }
 
         if (!writeName(service, mode)) {
-            report("Aufruf $SET_BLACK_LIST fehlgeschlagen (siehe Log)\nvorher: ${format(before)}")
+            report("Aufruf $setBlackListCode fehlgeschlagen (siehe Log)\nvorher: ${format(before)}")
             return
         }
 
@@ -112,20 +125,20 @@ class BlackListTestActivity : AppCompatActivity() {
         )
     }
 
-    // Aufruf 37: nur Schnittstellen-Kennung, Antwort ist die Namensliste
+    // Aufruf getBlackListCode: nur Schnittstellen-Kennung, Antwort ist die Namensliste
     private fun readList(service: IBinder): List<String>? {
         val data = Parcel.obtain()
         val reply = Parcel.obtain()
         return try {
             data.writeInterfaceToken(DESCRIPTOR)
-            if (!service.transact(GET_BLACK_LIST, data, reply, 0)) {
-                log("Aufruf $GET_BLACK_LIST: transact = false")
+            if (!service.transact(getBlackListCode, data, reply, 0)) {
+                log("Aufruf $getBlackListCode: transact = false")
                 return null
             }
             reply.readException()
             reply.createStringArrayList()
         } catch (e: Exception) {
-            Log.e(TAG, "Aufruf $GET_BLACK_LIST fehlgeschlagen", e)
+            Log.e(TAG, "Aufruf $getBlackListCode fehlgeschlagen", e)
             null
         } finally {
             reply.recycle()
@@ -133,7 +146,7 @@ class BlackListTestActivity : AppCompatActivity() {
         }
     }
 
-    // Aufruf 38: Modus (1 = eintragen, sonst entfernen), dann der feste Name
+    // Aufruf setBlackListCode: Modus (1 = eintragen, sonst entfernen), dann der feste Name
     private fun writeName(service: IBinder, mode: Int): Boolean {
         val data = Parcel.obtain()
         val reply = Parcel.obtain()
@@ -141,15 +154,15 @@ class BlackListTestActivity : AppCompatActivity() {
             data.writeInterfaceToken(DESCRIPTOR)
             data.writeInt(mode)
             data.writeString(TEST_NAME)
-            if (!service.transact(SET_BLACK_LIST, data, reply, 0)) {
-                log("Aufruf $SET_BLACK_LIST: transact = false")
+            if (!service.transact(setBlackListCode, data, reply, 0)) {
+                log("Aufruf $setBlackListCode: transact = false")
                 return false
             }
             reply.readException()
-            log("Aufruf $SET_BLACK_LIST Modus $mode \"$TEST_NAME\" gesendet")
+            log("Aufruf $setBlackListCode Modus $mode \"$TEST_NAME\" gesendet")
             true
         } catch (e: Exception) {
-            Log.e(TAG, "Aufruf $SET_BLACK_LIST fehlgeschlagen", e)
+            Log.e(TAG, "Aufruf $setBlackListCode fehlgeschlagen", e)
             false
         } finally {
             reply.recycle()
@@ -192,9 +205,7 @@ class BlackListTestActivity : AppCompatActivity() {
         private const val DESCRIPTOR = "com.ro.mapping.sdk.IServerApi"
         private const val EXTRA_CASE = "case"
 
-        // Aufrufnummern siehe PROJEKT_DOKU.md, "Übernahme fremder Controller"
-        private const val GET_BLACK_LIST = 37
-        private const val SET_BLACK_LIST = 38
+        // Modus für die Schwarze Liste (Aufrufnummern kommen aus OdinModel)
         private const val MODE_ADD = 1
         private const val MODE_REMOVE = 0
 

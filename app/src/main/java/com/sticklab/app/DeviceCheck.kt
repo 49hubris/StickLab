@@ -12,9 +12,8 @@ enum class DeviceSupport {
     // ein Firmware-Update kann den Weg schließen)
     UNKNOWN_FIRMWARE,
 
-    // Gerät, auf dem Curve mode noch nie lief (Odin 3 Portal, AYN Thor): alles andere geht. Auch die Schwarze Liste von
+    // Gerät, auf dem Curve mode noch nie lief (Odin 3 Portal): alles andere geht. Auch die Schwarze Liste von
     // com.odin.mapping bleibt unberührt (OdinMapping), denn nur Curve mode braucht sie
-    // (auf dem AYN Thor liegen auf 37/38 sogar Lüfter-Aufrufe statt der Schwarzen Liste)
     NO_CURVE_MODE,
 
     // Anderes Gerät: StickLab schickt nichts an das Gerät (Plan E6: andere Geräte später)
@@ -34,6 +33,8 @@ enum class DeviceSupport {
 // modelName = Modellname in Android (ro.product.model).
 // firmwarePrefix = Anfang des Firmware-Texts (ro.build.display.id), danach folgt die Versionsnummer.
 // curveModeFirmware = Firmware-Versionen, auf denen der virtuelle Controller geprüft ist, leer = auf keiner.
+// blackListGetCode / blackListSetCode = Nummern der Schwarzen Liste in com.odin.mapping (null = nicht bewiesen).
+// inputEventNumber / inputDevMinor = /dev/input/event<n> (13:<minor>) des eingebauten Controllers (null = nicht bewiesen).
 // hasBackButtons = hat das Gerät physische M1/M2-Tasten auf der Rückseite?
 // lightMotorProven = ist der Licht-Motor (direktes I2C) auf diesem Gerät bewiesen?
 // minStickDeadzone = kleinste Stick-Deadzone, die die Firmware wirklich annimmt (Thor klemmt in librsinput.so auf 5 %)
@@ -41,13 +42,25 @@ enum class OdinModel(
     val modelName: String,
     val firmwarePrefix: String,
     val curveModeFirmware: Set<String>,
+    val blackListGetCode: Int? = null,
+    val blackListSetCode: Int? = null,
+    val inputEventNumber: Int? = null,
+    val inputDevMinor: Int? = null,
     val hasBackButtons: Boolean = true,
     val lightMotorProven: Boolean = true,
     val minStickDeadzone: Float = 0.0f,
 ) {
 
     // "Odin3_V1.0.0.187_20260616_193307_user": Stand aller Messungen seit 10.10.2026 (PROJEKT_DOKU Abschnitt 2)
-    ODIN_3("Odin3", "Odin3_V", setOf("1.0.0.187")),
+    ODIN_3(
+        modelName = "Odin3",
+        firmwarePrefix = "Odin3_V",
+        curveModeFirmware = setOf("1.0.0.187"),
+        blackListGetCode = 37,
+        blackListSetCode = 38,
+        inputEventNumber = 8,
+        inputDevMinor = 72,
+    ),
 
     // "Odin3Portal_V1.0.0.259_20261202_175755_user": Einstellungen, M1/M2 und die Aufrufe für Deadzone, Sensitivity
     // und Trigger am Gerät bewiesen (Diagnose-Berichte vom 09.12.2026)
@@ -55,11 +68,16 @@ enum class OdinModel(
 
     // "Thor_V1.0.0.377_20260206_165408_user" (AYN Thor Base/Pro/Max, QCS8550/kalama; nicht der SD865 "AYN Thor Lite"):
     // Aufrufe 9/10/12-15 (Diagnose) und Licht-Motor (I2C 3/6, htr3212l/r) bewiesen. Keine M1/M2-Tasten,
-    // Firmware klemmt Stick-Deadzone auf >= 5 %, Aufrufe 37/38 sind Lüftersteuerung (Curve mode bleibt aus)
+    // Firmware klemmt Stick-Deadzone auf >= 5 %. Schwarze Liste liegt auf 35/36 (37/38 sind Lüftersteuerung!),
+    // eingebauter Controller liegt auf /dev/input/event9 (13:73)
     AYN_THOR(
         modelName = "AYN Thor",
         firmwarePrefix = "Thor_V",
-        curveModeFirmware = emptySet(),
+        curveModeFirmware = setOf("1.0.0.377"),
+        blackListGetCode = 35,
+        blackListSetCode = 36,
+        inputEventNumber = 9,
+        inputDevMinor = 73,
         hasBackButtons = false,
         lightMotorProven = true,
         minStickDeadzone = 0.05f,

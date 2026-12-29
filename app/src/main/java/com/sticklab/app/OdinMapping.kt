@@ -93,19 +93,22 @@ class OdinMapping(private val context: Context) {
     fun forbidVirtualPad(): Boolean = setVirtualPadListed(wanted = false)
 
     private fun setVirtualPadListed(wanted: Boolean): Boolean {
-        if (!DeviceCheck.current.usesBlackList) return !wanted
-        val before = readBlackList() ?: return false
+        val model = DeviceCheck.currentModelInfo
+        val getCode = model?.blackListGetCode
+        val setCode = model?.blackListSetCode
+        if (!DeviceCheck.current.usesBlackList || getCode == null || setCode == null) return !wanted
+        val before = readBlackList(getCode) ?: return false
         if ((VIRTUAL_PAD_NAME in before) == wanted) return true
-        val sent = call(SET_BLACK_LIST, writeArgs = {
+        val sent = call(setCode, writeArgs = {
             it.writeInt(if (wanted) BLACK_LIST_ADD else BLACK_LIST_REMOVE)
             it.writeString(VIRTUAL_PAD_NAME)
         })
-        return sent && readBlackList()?.contains(VIRTUAL_PAD_NAME) == wanted
+        return sent && readBlackList(getCode)?.contains(VIRTUAL_PAD_NAME) == wanted
     }
 
-    private fun readBlackList(): List<String>? {
+    private fun readBlackList(getCode: Int): List<String>? {
         var result: List<String>? = null
-        call(GET_BLACK_LIST, writeArgs = {}, readReply = { result = it.createStringArrayList() })
+        call(getCode, writeArgs = {}, readReply = { result = it.createStringArrayList() })
         return result
     }
 
@@ -127,7 +130,7 @@ class OdinMapping(private val context: Context) {
 
     // Ein Aufruf beim Dienst. Nur Nummern, die für dieses Gerät erlaubt sind (allowedCalls). Fehler werden geloggt, nie weitergeworfen
     private fun call(code: Int, writeArgs: (Parcel) -> Unit, readReply: (Parcel) -> Unit = {}): Boolean {
-        if (code !in allowedCalls(DeviceCheck.current)) return false
+        if (code !in allowedCalls(DeviceCheck.current, DeviceCheck.currentModelInfo)) return false
         val binder = service ?: return false
         val data = Parcel.obtain()
         val reply = Parcel.obtain()
@@ -167,31 +170,28 @@ class OdinMapping(private val context: Context) {
         private const val SET_TRIGGER_DEADZONE = 14
         private const val GET_TRIGGER_DEADZONE = 15
 
-        // Schwarze Liste (am Odin erprobt 12.10.2026). 1 = eintragen, sonst entfernen
-        private const val GET_BLACK_LIST = 37
-        private const val SET_BLACK_LIST = 38
+        // Schwarze Liste (Odin 3: 37/38, AYN Thor: 35/36 – siehe OdinModel). 1 = eintragen, sonst entfernen
         private const val BLACK_LIST_ADD = 1
         private const val BLACK_LIST_REMOVE = 0
 
         // Name des virtuellen Controllers (sticklab_mirror.c VIRT_NAME), der einzige, den StickLab einträgt
         private const val VIRTUAL_PAD_NAME = MirrorService.PAD_NAME
 
-        // Am Odin 3 und am Portal bewiesen (Aufruf-Test 09.12.2026)
+        // Am Odin 3, Portal und AYN Thor bewiesen (Aufruf-Test 09.12.2026 / 28.12.2026)
         private val VALUE_CALLS = setOf(
             SET_SENSITIVITY, GET_SENSITIVITY,
             SET_DEADZONE, GET_DEADZONE,
             SET_TRIGGER_DEADZONE, GET_TRIGGER_DEADZONE,
         )
 
-        // Nur am Odin 3 erprobt (Phase 6e)
-        private val BLACK_LIST_CALLS = setOf(GET_BLACK_LIST, SET_BLACK_LIST)
-
         // Nur diese Nummern dürfen auf einem Gerät je geschickt werden (E9, Plan Regel 7). Ohne Android-Teile,
         // darum auf dem Laptop geprüft (DeviceCheckTest)
-        internal fun allowedCalls(support: DeviceSupport): Set<Int> = when {
-            support == DeviceSupport.UNKNOWN_DEVICE -> emptySet()
-            support.usesBlackList -> VALUE_CALLS + BLACK_LIST_CALLS
-            else -> VALUE_CALLS
+        internal fun allowedCalls(support: DeviceSupport, model: OdinModel?): Set<Int> {
+            if (support == DeviceSupport.UNKNOWN_DEVICE || model == null) return emptySet()
+            val getCode = model.blackListGetCode
+            val setCode = model.blackListSetCode
+            if (!support.usesBlackList || getCode == null || setCode == null) return VALUE_CALLS
+            return VALUE_CALLS + setOf(getCode, setCode)
         }
     }
 }
